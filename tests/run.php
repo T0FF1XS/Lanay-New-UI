@@ -26,6 +26,7 @@ $schema = preg_replace('/TINYINT(?:\(1\))? UNSIGNED|TINYINT\(1\)/', 'INTEGER', $
 $schema = preg_replace('/DECIMAL\(\d+,\d+\)/', 'REAL', $schema) ?? $schema;
 $schema = preg_replace('/ENUM\([^)]*\)/', 'TEXT', $schema) ?? $schema;
 $schema = preg_replace('/UNIQUE KEY \w+ \(([^)]*)\)/', 'UNIQUE ($1)', $schema) ?? $schema;
+$schema = preg_replace('/,\s*KEY \w+ \([^)]*\)/', '', $schema) ?? $schema;
 $schema = str_replace(' ON UPDATE CURRENT_TIMESTAMP', '', $schema);
 foreach (explode(';', $schema) as $statement) {
     if (trim($statement) !== '') $db->exec($statement);
@@ -240,6 +241,12 @@ try {
     $declinedDeliveryPayload = array_replace($deliveryPayload, ['requestKey' => 'delivery-decline-request']);
     $declinedDeliveryRequest = $request('customer-delivery', $declinedDeliveryPayload, null, true);
     $check($deliveryRequest['_status'] === 201 && $duplicateDelivery['duplicate'] === true && $duplicateDelivery['id'] === $deliveryRequest['id'], 'public delivery requests persist with duplicate-submit protection');
+    $customerDeliveryData = $request('customer-request-data', [
+        'deliveryKeys' => [$deliveryPayload['requestKey']], 'cateringKeys' => [],
+    ], null, true);
+    $check($customerDeliveryData['_status'] === 200 && count($customerDeliveryData['delivery']) === 1
+        && $customerDeliveryData['delivery'][0]['requestKey'] === $deliveryPayload['requestKey'],
+        'customers can retrieve only requests addressed by their private request key');
     $unauthorizedDeliveryManagement = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'confirmed'], null, true);
     $unauthorizedCateringManagement = $request('catering-inquiry-update', ['id' => 1, 'status' => 'contacted'], null, true);
     $missingDeliveryMode = $request('customer-delivery', [
@@ -283,6 +290,11 @@ try {
     ];
     $cateringInquiry = $request('catering-inquiry', $cateringPayload, null, true);
     $duplicateCatering = $request('catering-inquiry', $cateringPayload, null, true);
+    $check($cateringInquiry['_status'] === 201 && $duplicateCatering['duplicate'] === true, 'public catering inquiries persist with duplicate-submit protection');
+    $cateringCustomerReply = $request('customer-request-reply', [
+        'type' => 'catering', 'requestKey' => $cateringPayload['requestKey'], 'message' => 'Can you share menu options?',
+    ], null, true);
+    $check($cateringCustomerReply['_status'] === 201, 'customers can reply within their catering inquiry');
     $secondCateringPayload = [
         'name' => 'Second Event Customer', 'phone' => '5557654321', 'eventDate' => date('Y-m-d', strtotime('+60 days')),
         'guestCount' => 60, 'requirements' => 'Separate event', 'items' => [['id' => $customerMenuItem, 'quantity' => 30]],
@@ -319,6 +331,10 @@ try {
     $check($denied['_status'] === 403, 'role authorization blocks waiter payment access');
     $badCsrf = $request('move', ['from' => 1, 'to' => 2], ['cookie' => $waiter['cookie'], 'csrf' => 'invalid']);
     $check($badCsrf['_status'] === 403, 'authenticated mutations require the session CSRF token');
+    $unauthorizedRequestMessage = $request('customer-request-message', [
+        'type' => 'delivery', 'id' => $deliveryRequest['id'], 'message' => 'Unauthorized reply',
+    ], $waiter);
+    $check($unauthorizedRequestMessage['_status'] === 403, 'only owners can message customers from request management');
 
     $menu = $db->query("SELECT id FROM menu_items WHERE name = 'Salmon Sushi'")->fetchColumn();
     $salmonStockId = (int)$db->query("SELECT id FROM stock_items WHERE name = 'Salmon'")->fetchColumn();
@@ -578,6 +594,7 @@ try {
     $deliveryPreparing = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'preparing'], $owner);
     $deliveryOutForDelivery = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'out_for_delivery'], $owner);
     $deliveryDelivered = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'delivered'], $owner);
+    $invalidCustomerDeliveryTransition = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'preparing'], $owner);
     $deliveryDeclined = $request('delivery-request-status', ['id' => $declinedDeliveryRequest['id'], 'status' => 'declined'], $owner);
     $cateringContacted = $request('catering-inquiry-update', [
         'id' => $cateringInquiry['id'], 'status' => 'contacted', 'followUpNotes' => 'Called, awaiting response',
@@ -610,7 +627,6 @@ try {
     $cateringCompletedNotes = $request('catering-inquiry-update', [
         'id' => $createdCatering['id'], 'followUpNotes' => '',
     ], $owner);
-    $invalidDeliveryTransition = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'preparing'], $owner);
     $check($deliveryConfirmed['_status'] === 200 && $deliveryPreparing['_status'] === 200
         && $deliveryOutForDelivery['_status'] === 200 && $deliveryDelivered['_status'] === 200
         && $declinedDeliveryRequest['_status'] === 201 && $deliveryDeclined['_status'] === 200
@@ -620,10 +636,37 @@ try {
         && $invalidCateringStatus['_status'] === 400 && $tooLongCateringNotes['_status'] === 400
         && $invalidCateringNotes['_status'] === 400
         && $legacyCompletedCatering['_status'] === 200 && $cateringCompletedNotes['_status'] === 200
-        && $invalidDeliveryTransition['_status'] === 409
+        && $invalidCustomerDeliveryTransition['_status'] === 409
         && $db->query('SELECT status FROM customer_delivery_requests WHERE id = ' . (int)$deliveryRequest['id'])->fetchColumn() === 'delivered'
         && $db->query('SELECT status FROM customer_delivery_requests WHERE id = ' . (int)$declinedDeliveryRequest['id'])->fetchColumn() === 'declined',
         'owner can dispatch, deliver, or decline requests and edit catering follow-up fields');
+    $ownerRequestMessage = $request('customer-request-message', [
+        'type' => 'delivery', 'id' => $deliveryRequest['id'], 'message' => 'What time would you like delivery?',
+    ], $owner);
+    $deliveryCustomerReply = $request('customer-request-reply', [
+        'type' => 'delivery', 'requestKey' => $deliveryPayload['requestKey'], 'message' => 'Please deliver around 6 PM.',
+    ], null, true);
+    $customerRequestConversation = $request('customer-request-data', [
+        'deliveryKeys' => [$deliveryPayload['requestKey']], 'cateringKeys' => [$cateringPayload['requestKey']],
+    ], null, true);
+    $check($ownerRequestMessage['_status'] === 201 && $deliveryCustomerReply['_status'] === 201
+        && count($customerRequestConversation['delivery'][0]['messages']) === 2
+        && $customerRequestConversation['delivery'][0]['messages'][0][0] === 'owner'
+        && $customerRequestConversation['delivery'][0]['messages'][1][0] === 'customer'
+        && count($customerRequestConversation['catering'][0]['messages']) === 1,
+        'owner and customer can exchange messages on their delivery and catering requests');
+    $ownerConversationBootstrap = $request('bootstrap', null, $owner);
+    $ownerDeliveryRows = array_values(array_filter(
+        $ownerConversationBootstrap['T']['deliveryRequests'],
+        static fn(array $request): bool => $request[0] === $deliveryRequest['id']
+    ));
+    $ownerCateringRows = array_values(array_filter(
+        $ownerConversationBootstrap['T']['cateringInquiries'],
+        static fn(array $inquiry): bool => $inquiry[0] === $cateringInquiry['id']
+    ));
+    $check(count($ownerDeliveryRows) === 1 && count($ownerDeliveryRows[0][7]) === 2
+        && count($ownerCateringRows) === 1 && count($ownerCateringRows[0][11]) === 1,
+        'owner request screens receive the customer conversation history');
     $stockBeforeRestock = (float)$db->query("SELECT quantity FROM stock_items WHERE name = 'Salmon'")->fetchColumn();
     $restock = $request('stock-add', ['stock' => 'Salmon', 'amount' => 1], $owner);
     $stockAfterRestock = (float)$db->query("SELECT quantity FROM stock_items WHERE name = 'Salmon'")->fetchColumn();

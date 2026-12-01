@@ -1,4 +1,13 @@
 const ROLE = 'owner';
+const requestText = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[character]);
+const requestMessages = (messages) =>
+  messages?.length
+    ? `<div class="col">${L(messages, ([sender, message, createdAt]) => `<div class="card tint"><b>${sender == 'owner' ? 'Restaurant' : 'Customer'} · ${requestText(createdAt)}</b><p>${requestText(message)}</p></div>`)}</div>`
+    : '<p class="mut">No messages yet. Send the customer an update or question here.</p>';
+const requestConversation = (type, id, messages) =>
+  `<div class="card col request-conversation" data-request="${type}:${id}"><h4>Conversation · #${id}</h4>${requestMessages(messages)}<textarea maxlength="2000" data-message placeholder="Ask a question or send an update"></textarea><button class="btn" data-a="replyCustomerRequest" data-v="${type}:${id}">Send message</button></div>`;
 const deliveryNext = { pending: 'confirmed', confirmed: 'preparing', preparing: 'out_for_delivery', ready: 'out_for_delivery', out_for_delivery: 'delivered' };
 const deliveryLabels = {
   pending: 'Pending confirmation',
@@ -83,7 +92,7 @@ const V = {
           chip(deliveryLabels[request[5]] || request[5], ['delivered'].includes(request[5]) ? 'ok' : request[5] == 'declined' ? 'bad' : 'warn'),
           `${deliveryNext[request[5]] ? `<button class="btn g" data-a="deliveryRequestStatus" data-v="${request[0]}">${deliveryActionLabels[deliveryNext[request[5]]]}</button>` : ''}${['pending', 'confirmed', 'preparing', 'ready'].includes(request[5]) ? `<button class="btn g" data-a="declineDelivery" data-v="${request[0]}">Decline</button>` : ''}` || '—',
         ]))
-      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Confirm availability and coordinate any fee or payment directly with the customer. This queue does not calculate fees or collect payment.</p>`,
+      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Confirm availability and coordinate any fee or payment directly with the customer. This queue does not calculate fees or collect payment.</p>${L(T.deliveryRequests || [], (request) => requestConversation('delivery', request[0], request[7]))}`,
   'owner.cater': () =>
     `<h3>Customer catering inquiries</h3>${T.cateringInquiries?.length
       ? tbl(['Inquiry', 'Source', 'Contact', 'Event date', 'Guests', 'Requested menu', 'Requirements', 'Status', 'Follow-up notes', 'Action'], T.cateringInquiries.map((inquiry) => [
@@ -98,7 +107,7 @@ const V = {
           `<textarea id="cateringNotes${inquiry[0]}" maxlength="3000" rows="2" placeholder="Follow-up notes">${cateringNoteValue(inquiry[9])}</textarea>`,
           `<select id="cateringStatus${inquiry[0]}">${L(cateringStatuses, (status) => `<option value="${status}" ${status == inquiry[6] ? 'selected' : ''}>${status == 'new' ? 'New / Pending' : status[0].toUpperCase() + status.slice(1)}</option>`)}${inquiry[6] == 'completed' ? '<option value="completed" selected>Completed (legacy)</option>' : ''}</select><button class="btn g" data-a="saveCateringInquiry" data-v="${inquiry[0]}">Save</button>`,
         ]))
-      : '<p class="mut">No catering inquiries yet.</p>'}<p class="mut">Online quote applications and staff-entered leads share this queue. Confirmed is a staff coordination status only; no booking or payment is created automatically.</p><h3>Add a staff inquiry</h3><div class="card col rise"><div class="row" style="flex-wrap:wrap"><input id="ccname" maxlength="120" placeholder="Contact name" required><input id="ccphone" maxlength="30" type="tel" placeholder="Phone number" required><input id="ccdate" type="date" min="${new Date().toISOString().slice(0, 10)}" required><input id="ccguests" type="number" min="1" max="10000" step="1" placeholder="Guest count" required></div><h4>Requested menu items</h4><div class="grid stag">${L(MENU.filter((item) => item.on), (item) => `<div class="card row sp"><label><input type="checkbox" data-cater-item value="${item.id}"> ${item.n}</label><input style="width:90px" type="number" min="1" max="10000" value="1" data-cater-qty="${item.id}"></div>`)}</div><textarea id="ccrequirements" maxlength="3000" placeholder="Event requirements" required></textarea><textarea id="ccnotes" maxlength="3000" placeholder="Follow-up notes (optional)"></textarea><button class="btn" data-a="addcater">Add to inquiry queue</button></div>`,
+      : '<p class="mut">No customer catering inquiries yet.</p>'}<p class="mut">Online quote applications and staff-entered leads share this queue. Confirmed is a staff coordination status only; no booking or payment is created automatically.</p>${L((T.cateringInquiries || []).filter((inquiry) => inquiry[8] == 'online'), (inquiry) => requestConversation('catering', inquiry[0], inquiry[11]))}<h3>Add a staff inquiry</h3><div class="card col rise"><div class="row" style="flex-wrap:wrap"><input id="ccname" maxlength="120" placeholder="Contact name" required><input id="ccphone" maxlength="30" type="tel" placeholder="Phone number" required><input id="ccdate" type="date" min="${new Date().toISOString().slice(0, 10)}" required><input id="ccguests" type="number" min="1" max="10000" step="1" placeholder="Guest count" required></div><h4>Requested menu items</h4><div class="grid stag">${L(MENU.filter((item) => item.on), (item) => `<div class="card row sp"><label><input type="checkbox" data-cater-item value="${item.id}"> ${item.n}</label><input style="width:90px" type="number" min="1" max="10000" value="1" data-cater-qty="${item.id}"></div>`)}</div><textarea id="ccrequirements" maxlength="3000" placeholder="Event requirements" required></textarea><textarea id="ccnotes" maxlength="3000" placeholder="Follow-up notes (optional)"></textarea><button class="btn" data-a="addcater">Add to inquiry queue</button></div>`,
   'owner.fb': () =>
     `<div class="grid stag">${L(S.fb, (f) => `<div class="card tint col"><div class="row sp"><b>${f[0]}</b><span class="gold">${L([1, 2, 3, 4, 5], (k) => ico('star', k <= f[1] ? 'fill' : ''))}</span></div><div class="mut">${f[2]}</div></div>`)}</div>`,
   'owner.log': () =>
@@ -212,18 +221,6 @@ const A = {
       toast(error.message);
     }
   },
-  dst: async (id) => {
-    const delivery = T.deliv.find((row) => row[3] == id);
-    const next = { Preparing: 'ready', Ready: 'delivered' }[delivery?.[2]];
-    if (!next) return toast('This delivery is already complete');
-    try {
-      await API.action('delivery-status', { id: +id, status: next });
-      await API.load();
-      render();
-    } catch (error) {
-      toast(error.message);
-    }
-  },
   deliveryRequestStatus: async (id) => {
     const request = T.deliveryRequests?.find((row) => row[0] == id);
     const next = deliveryNext[request?.[5]];
@@ -251,6 +248,20 @@ const A = {
       await API.load();
       render();
       toast('Catering inquiry updated');
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  replyCustomerRequest: async (request) => {
+    const [type, id] = request.split(':');
+    const panel = document.querySelector(`[data-request="${type}:${id}"]`);
+    const message = panel?.querySelector('[data-message]')?.value.trim();
+    if (!message) return toast('Write a message first');
+    try {
+      await API.action('customer-request-message', { type, id: +id, message });
+      await API.load();
+      render();
+      toast('Message sent to customer');
     } catch (error) {
       toast(error.message);
     }
