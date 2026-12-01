@@ -28,6 +28,7 @@ $schema = preg_replace('/ENUM\([^)]*\)/', 'TEXT', $schema) ?? $schema;
 $schema = preg_replace('/UNIQUE KEY \w+ \(([^)]*)\)/', 'UNIQUE ($1)', $schema) ?? $schema;
 $schema = preg_replace('/,\s*KEY \w+ \([^)]*\)/', '', $schema) ?? $schema;
 $schema = str_replace(' ON UPDATE CURRENT_TIMESTAMP', '', $schema);
+$schema .= ";\nALTER TABLE staff ADD COLUMN pin_hash TEXT NULL;\nCREATE TABLE login_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, role TEXT NOT NULL, attempted_at INTEGER NOT NULL)";
 foreach (explode(';', $schema) as $statement) {
     if (trim($statement) !== '') $db->exec($statement);
 }
@@ -35,14 +36,15 @@ $seed = str_replace('INSERT IGNORE INTO', 'INSERT OR IGNORE INTO', $seed);
 foreach (explode(';', $seed) as $statement) {
     if (trim($statement) !== '') $db->exec($statement);
 }
-$staff = $db->prepare('INSERT INTO staff (name,email,password_hash,role) VALUES (?,?,?,?)');
+$staff = $db->prepare('INSERT INTO staff (name,email,password_hash,pin_hash,role) VALUES (?,?,?,?,?)');
 foreach ([
-    ['Test Owner', 'owner@example.test', 'owner', 'Owner-Test-Pass-2026'],
-    ['Test Waiter', 'waiter@example.test', 'waiter', 'Waiter-Test-Pass-2026'],
-    ['Test Kitchen', 'kitchen@example.test', 'kitchen', 'Kitchen-Test-Pass-2026'],
-    ['Test Cashier', 'cashier@example.test', 'cashier', 'Cashier-Test-Pass-2026'],
-] as [$name, $email, $role, $password]) {
-    $staff->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), $role]);
+    ['Test Owner', 'owner@example.test', 'owner', 'Owner-Test-Pass-2026', '4444'],
+    ['Test Waiter', 'waiter@example.test', 'waiter', 'Waiter-Test-Pass-2026', '1111'],
+    ['Test Kitchen', 'kitchen@example.test', 'kitchen', 'Kitchen-Test-Pass-2026', '2222'],
+    ['Test Cashier', 'cashier@example.test', 'cashier', 'Cashier-Test-Pass-2026', '3333'],
+    ['Test Driver', 'driver@example.test', 'driver', 'Driver-Test-Pass-2026', '5555'],
+] as [$name, $email, $role, $password, $pin]) {
+    $staff->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), password_hash($pin, PASSWORD_DEFAULT), $role]);
 }
 
 $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
@@ -65,8 +67,8 @@ $environment['LANAY_SESSION_SECURE'] = '0';
 $environment['LANAY_ENV_FILE'] = $environmentFile;
 $pipes = [];
 $server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root], [
-    0 => ['file', 'NUL', 'r'],
-    1 => ['file', 'NUL', 'a'],
+    0 => ['file', (PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null'), 'r'],
+    1 => ['file', (PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null'), 'a'],
     2 => ['file', $errorLog, 'a'],
 ], $pipes, $root, $environment);
 if (!is_resource($server)) throw new RuntimeException('Could not start the PHP API test server.');
@@ -172,6 +174,16 @@ try {
 
     $invalidLogin = $request('login', ['email' => 'waiter@example.test', 'password' => 'wrong'], ['cookie' => '', 'csrf' => '']);
     $check($invalidLogin['_status'] === 401, 'authentication rejects an incorrect password');
+    $pinOk = $request('login-pin', ['role' => 'waiter', 'pin' => '1111'], ['cookie' => '', 'csrf' => '']);
+    $check($pinOk['_status'] === 200 && $pinOk['staff']['role'] === 'waiter', 'PIN sign-in opens the matching role');
+    $pinWrongRole = $request('login-pin', ['role' => 'owner', 'pin' => '1111'], ['cookie' => '', 'csrf' => '']);
+    $check($pinWrongRole['_status'] === 401, 'a PIN only works for its own role');
+    $pinBadFormat = $request('login-pin', ['role' => 'waiter', 'pin' => '12ab'], ['cookie' => '', 'csrf' => '']);
+    $check($pinBadFormat['_status'] === 422, 'PIN must be 4 digits');
+    for ($i = 0; $i < 5; $i++) $request('login-pin', ['role' => 'kitchen', 'pin' => '0000'], ['cookie' => '', 'csrf' => '']);
+    $pinBlocked = $request('login-pin', ['role' => 'kitchen', 'pin' => '2222'], ['cookie' => '', 'csrf' => '']);
+    $check($pinBlocked['_status'] === 429, 'repeated wrong PINs are throttled');
+    $db->exec('DELETE FROM login_attempts');
     $unauthenticated = $request('bootstrap');
     $check($unauthenticated['_status'] === 401, 'staff data requires an authenticated session');
     $customerBootstrap = $request('bootstrap', null, null, true);
@@ -476,7 +488,7 @@ try {
 
     $owner = $login('owner@example.test', 'Owner-Test-Pass-2026');
     $ownerBootstrap = $request('bootstrap', null, $owner);
-    $check($ownerBootstrap['_status'] === 200 && count($ownerBootstrap['T']['staff']) === 4
+    $check($ownerBootstrap['_status'] === 200 && count($ownerBootstrap['T']['staff']) === 5
         && count($ownerBootstrap['T']['deliveryRequests']) === 2 && count($ownerBootstrap['T']['cateringInquiries']) === 2
         && $ownerBootstrap['T']['cateringInquiries'][0][10] === [['California Maki', 30]],
         'owner bootstrap includes actionable delivery and multi-item catering requests');
@@ -534,11 +546,11 @@ try {
         'owner can configure low-stock thresholds and menu stock recipes');
     $newStaff = $request('staff-create', [
         'name' => 'Second Cashier', 'email' => 'cashier2@example.test',
-        'password' => 'Cashier-Two-Test-2026', 'role' => 'cashier',
+        'password' => 'Cashier-Two-Test-2026', 'pin' => '5555', 'role' => 'cashier',
     ], $owner);
     $duplicateStaff = $request('staff-create', [
         'name' => 'Second Cashier', 'email' => 'cashier2@example.test',
-        'password' => 'Cashier-Two-Test-2026', 'role' => 'cashier',
+        'password' => 'Cashier-Two-Test-2026', 'pin' => '5555', 'role' => 'cashier',
     ], $owner);
     $check($newStaff['_status'] === 201 && $duplicateStaff['_status'] === 409
         && (int)$db->query("SELECT id FROM staff WHERE email='cashier2@example.test'")->fetchColumn() === (int)$newStaff['id']
@@ -686,6 +698,101 @@ try {
     $loggedOutSession = $request('session');
     $check($logout['_status'] === 200 && $loggedOutSession['staff'] === null,
         'logout destroys the staff session and clears API authentication');
+
+
+    // ---- Delivery rider flow ----
+    $riderPayload = [
+        'mode' => 'delivery', 'name' => 'Rider Test Customer', 'phone' => '5551112222', 'address' => '9 Pickup Lane, Barangay Uno',
+        'items' => [['id' => $customerMenuItem, 'quantity' => 1]], 'requestKey' => 'delivery-rider-flow',
+        'lat' => 14.5547, 'lng' => 121.0244,
+    ];
+    $badPin = $request('customer-delivery', array_replace($riderPayload, ['requestKey' => 'delivery-bad-pin', 'lat' => 123.4]), null, true);
+    $riderRequest = $request('customer-delivery', $riderPayload, null, true);
+    $storedPin = $db->query("SELECT lat, lng FROM customer_delivery_requests WHERE id = " . (int)$riderRequest['id'])->fetch();
+    $check($badPin['_status'] === 422 && $riderRequest['_status'] === 201
+        && abs((float)$storedPin['lat'] - 14.5547) < 0.00001 && abs((float)$storedPin['lng'] - 121.0244) < 0.00001,
+        'customers can pin their location and invalid coordinates are rejected');
+
+    $riderId = (int)$riderRequest['id'];
+    $ownerFlow = $login('owner@example.test', 'Owner-Test-Pass-2026');
+    $driver = $login('driver@example.test', 'Driver-Test-Pass-2026');
+    $check($driver['staff']['role'] === 'driver', 'riders sign in with the driver role');
+    $request('delivery-request-status', ['id' => $riderId, 'status' => 'confirmed'], $ownerFlow);
+    $request('delivery-request-status', ['id' => $riderId, 'status' => 'preparing'], $ownerFlow);
+
+    $boardPreparing = $request('driver-board', [], $driver);
+    $earlyPickup = $request('driver-pickup', ['id' => $riderId], $driver);
+    $check($boardPreparing['_status'] === 200
+        && in_array($riderId, array_column($boardPreparing['board']['upcoming'], 'id'), true)
+        && $boardPreparing['board']['available'] === [] && $earlyPickup['_status'] === 409,
+        'preparing deliveries are visible to riders but cannot be taken until ready');
+
+    $ready = $request('delivery-request-status', ['id' => $riderId, 'status' => 'ready'], $ownerFlow);
+    $boardReady = $request('driver-board', [], $driver);
+    $check($ready['_status'] === 200 && in_array($riderId, array_column($boardReady['board']['available'], 'id'), true),
+        'ready deliveries appear in the rider pickup queue');
+
+    $waiterFlow = $login('waiter@example.test', 'Waiter-Test-Pass-2026');
+    $check($request('driver-board', [], $waiterFlow)['_status'] === 403
+        && $request('driver-pickup', ['id' => $riderId], $ownerFlow)['_status'] === 403
+        && $request('driver-board', [], null)['_status'] === 401,
+        'only riders can use the driver board and pickup actions');
+
+    $pickup = $request('driver-pickup', ['id' => $riderId], $driver);
+    $secondPickup = $request('driver-pickup', ['id' => $riderId], $driver);
+    $check($pickup['_status'] === 200 && $secondPickup['_status'] === 409
+        && $db->query("SELECT status FROM customer_delivery_requests WHERE id = {$riderId}")->fetchColumn() === 'out_for_delivery',
+        'a delivery can only be claimed once and moves out for delivery');
+
+    $customerView = $request('customer-request-data', ['deliveryKeys' => ['delivery-rider-flow'], 'cateringKeys' => []], null, true);
+    $check($customerView['delivery'][0]['status'] === 'out_for_delivery' && $customerView['delivery'][0]['rider'] === 'Test',
+        'customers see the rider first name once their order is out');
+
+    $badLocation = $request('driver-location', ['lat' => 'north', 'lng' => 121.0], $driver);
+    $goodLocation = $request('driver-location', ['lat' => 14.55, 'lng' => 121.02, 'accuracy' => 12], $driver);
+    $secondLocation = $request('driver-location', ['lat' => 14.551, 'lng' => 121.021, 'accuracy' => 9], $driver);
+    $track = $request('delivery-track', ['id' => $riderId], $ownerFlow);
+    $check($badLocation['_status'] === 422 && $goodLocation['_status'] === 200 && $secondLocation['_status'] === 200
+        && abs($track['location']['lat'] - 14.551) < 0.00001 && $track['delivery']['driver'] === 'Test Driver'
+        && (int)$db->query("SELECT COUNT(*) FROM driver_locations")->fetchColumn() === 1,
+        'rider locations are stored (latest only) and visible to the owner tracking view');
+    $check($request('delivery-track', ['id' => $riderId], $driver)['_status'] === 403,
+        'riders cannot use the owner tracking endpoint');
+
+    $badDestination = $request('driver-destination', ['id' => $riderId, 'lat' => 91, 'lng' => 0], $driver);
+    $goodDestination = $request('driver-destination', ['id' => $riderId, 'lat' => 14.556, 'lng' => 121.025], $driver);
+    $check($badDestination['_status'] === 422 && $goodDestination['_status'] === 200
+        && abs((float)$db->query("SELECT lat FROM customer_delivery_requests WHERE id = {$riderId}")->fetchColumn() - 14.556) < 0.00001,
+        'riders can correct a destination pin and out-of-range pins are rejected');
+
+    $driverBootstrap = $request('bootstrap', null, $driver);
+    $check($driverBootstrap['_status'] === 200 && !isset($driverBootstrap['T']) && $driverBootstrap['S']['orders'] === [],
+        'rider sessions receive no restaurant or order data from bootstrap');
+
+    $release = $request('driver-release', ['id' => $riderId], $driver);
+    $reclaim = $request('driver-pickup', ['id' => $riderId], $driver);
+    $check($release['_status'] === 200 && $reclaim['_status'] === 200, 'a rider can return a delivery to the queue and take it again');
+
+    $deliver = $request('driver-deliver', ['id' => $riderId, 'note' => 'Left with the guard'], $driver);
+    $deliverAgain = $request('driver-deliver', ['id' => $riderId], $driver);
+    $row = $db->query("SELECT status, delivery_note, delivered_at FROM customer_delivery_requests WHERE id = {$riderId}")->fetch();
+    $check($deliver['_status'] === 200 && $deliverAgain['_status'] === 409 && $row['status'] === 'delivered'
+        && $row['delivery_note'] === 'Left with the guard' && $row['delivered_at'] !== null,
+        'riders complete deliveries once, with a note and timestamp');
+
+    $ownerBootstrap = $request('bootstrap', null, $ownerFlow);
+    $ownerRow = null;
+    foreach ($ownerBootstrap['T']['deliveryRequests'] as $candidate) if ($candidate[0] === $riderId) $ownerRow = $candidate;
+    $check($ownerRow !== null && $ownerRow[8] === 'Test Driver' && abs($ownerRow[9] - 14.556) < 0.00001,
+        'owner delivery queue shows the assigned rider and destination');
+
+    $otherDriverCreate = $request('staff-create', [
+        'name' => 'Second Rider', 'email' => 'driver2@example.test', 'password' => 'Driver-Two-Test-2026',
+        'pin' => '5566', 'role' => 'driver',
+    ], $ownerFlow);
+    $check($otherDriverCreate['_status'] === 201, 'owners can create driver accounts');
+    $pinLogin = $request('login-pin', ['role' => 'driver', 'pin' => '5566'], ['cookie' => '', 'csrf' => '']);
+    $check($pinLogin['_status'] === 200 && $pinLogin['staff']['role'] === 'driver', 'riders can sign in with a PIN');
 
     echo "All {$assertions} API assertions passed." . PHP_EOL;
 } finally {

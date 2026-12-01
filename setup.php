@@ -68,16 +68,28 @@ try {
         ['Cashier', 'CASHIER', 'cashier'],
     ];
     $exists = $db->prepare('SELECT id FROM staff WHERE email = ?');
-    $insert = $db->prepare('INSERT INTO staff (name,email,password_hash,role) VALUES (?,?,?,?)');
+    $insert = $db->prepare('INSERT INTO staff (name,email,password_hash,pin_hash,role) VALUES (?,?,?,?,?)');
+    $missingPin = $db->prepare('SELECT id FROM staff WHERE email = ? AND pin_hash IS NULL');
+    $setPin = $db->prepare('UPDATE staff SET pin_hash = ? WHERE id = ?');
     foreach ($accounts as [$name, $prefix, $role]) {
         $email = app_config('LANAY_' . $prefix . '_EMAIL', strtolower($role) . '@lanay.local');
         $password = app_config('LANAY_' . $prefix . '_PASSWORD');
         if (!is_string($password) || strlen($password) < 12 || str_starts_with($password, 'REPLACE_')) {
             throw new RuntimeException('Set a unique LANAY_' . $prefix . '_PASSWORD of at least 12 characters in .env before setup.');
         }
+        $pin = app_config('LANAY_' . $prefix . '_PIN');
+        if (!is_string($pin) || !preg_match('/^\d{4}$/', $pin)) {
+            throw new RuntimeException('Set LANAY_' . $prefix . '_PIN to exactly 4 digits in .env before setup.');
+        }
         $exists->execute([$email]);
         if (!$exists->fetchColumn()) {
-            $insert->execute([$name, $email, password_hash((string)$password, PASSWORD_DEFAULT), $role]);
+            $insert->execute([$name, $email, password_hash((string)$password, PASSWORD_DEFAULT), password_hash($pin, PASSWORD_DEFAULT), $role]);
+        } else {
+            $missingPin->execute([$email]);
+            $staffId = $missingPin->fetchColumn();
+            if ($staffId) {
+                $setPin->execute([password_hash($pin, PASSWORD_DEFAULT), $staffId]);
+            }
         }
     }
     fwrite(STDOUT, "Lanay database migrations and catalog seed are ready.\n");

@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS staff (
   name VARCHAR(120) NOT NULL,
   email VARCHAR(190) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
-  role ENUM('waiter','kitchen','cashier','owner') NOT NULL,
+  role ENUM('waiter','kitchen','cashier','owner','driver') NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -197,7 +197,22 @@ CREATE TABLE IF NOT EXISTS customer_delivery_requests (
   address VARCHAR(500) NOT NULL,
   items_json TEXT NOT NULL,
   status ENUM('pending','confirmed','preparing','ready','out_for_delivery','delivered','declined') NOT NULL DEFAULT 'pending',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  lat DECIMAL(9,6) NULL,
+  lng DECIMAL(9,6) NULL,
+  driver_id BIGINT UNSIGNED NULL,
+  picked_up_at TIMESTAMP NULL DEFAULT NULL,
+  delivered_at TIMESTAMP NULL DEFAULT NULL,
+  delivery_note VARCHAR(500) NULL
+);
+
+CREATE TABLE IF NOT EXISTS driver_locations (
+  staff_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  lat DECIMAL(9,6) NOT NULL,
+  lng DECIMAL(9,6) NOT NULL,
+  accuracy_m INT UNSIGNED NULL,
+  updated_ts INT UNSIGNED NOT NULL,
+  CONSTRAINT fk_driver_location_staff FOREIGN KEY (staff_id) REFERENCES staff(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS catering_inquiries (
