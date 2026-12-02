@@ -15,13 +15,21 @@ Options -Indexes
 </IfModule>
 
 <IfModule mod_authz_core.c>
+<<<<<<< HEAD
   <FilesMatch "^(?:\.env(?:\..*)?|config\.php|setup\.php|.*\.(?:sql|sqlite|log)|.*\.(?:zip|md))$">
+=======
+  <FilesMatch "^(?:\.env(?:\..*)?|config\.php|setup\.php|.*\.(?:sql|sqlite|log))$">
+>>>>>>> 2fcc56b6034ec7ecce3eccd211ecb60fb7636d6b
     Require all denied
   </FilesMatch>
 </IfModule>
 
 <IfModule !mod_authz_core.c>
+<<<<<<< HEAD
   <FilesMatch "^(?:\.env(?:\..*)?|config\.php|setup\.php|.*\.(?:sql|sqlite|log)|.*\.(?:zip|md))$">
+=======
+  <FilesMatch "^(?:\.env(?:\..*)?|config\.php|setup\.php|.*\.(?:sql|sqlite|log))$">
+>>>>>>> 2fcc56b6034ec7ecce3eccd211ecb60fb7636d6b
     Order allow,deny
     Deny from all
   </FilesMatch>

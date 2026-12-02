@@ -16,10 +16,14 @@ function execute_sql_file(PDO $db, string $path): void
     }
     foreach (preg_split('/;\s*(?:\r?\n|$)/', trim($sql)) ?: [] as $statement) {
         if (trim($statement) !== '') {
+<<<<<<< HEAD
             $result = $db->query($statement);
             if ($result instanceof PDOStatement) {
                 $result->closeCursor();
             }
+=======
+            $db->exec($statement);
+>>>>>>> 2fcc56b6034ec7ecce3eccd211ecb60fb7636d6b
         }
     }
 }

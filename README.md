@@ -21,9 +21,18 @@ views/                    PHP view templates and shared layout partials
 database/                 Canonical schema, seed data and numbered migrations
 assets/                   Public browser assets (css/, js/, img/, icons.svg)
 customer/                 Redirect stub that keeps customer/index.html?table=N QR links working
+<<<<<<< HEAD
 tests/, tools/            CLI checks and helpers
 ```
 
+=======
+legacy/                   Archived first-generation MVC files (not used by the app)
+tests/, tools/            CLI checks and helpers
+```
+
+The old `controllers/`, `models/`, `views/`, `core/`, `sql/` and `assets/` files were an unwired first-generation prototype. They are preserved under `legacy/` for reference; HTTP access to them is denied.
+
+>>>>>>> 2fcc56b6034ec7ecce3eccd211ecb60fb7636d6b
 ## Catering and customer requests
 
 The default page (`index.php`, also reachable as `index.html`) is the public catering website. A visitor picks dishes and quantities, enters the event date, guest count and details, and submits an inquiry through `api.php?action=catering-inquiry`. Staff stations are reached from the footer link or directly at `index.php?page=staff`.
